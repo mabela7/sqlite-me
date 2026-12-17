@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Native SQLite starter</title>
+<style>
+  body{font:16px system-ui;background:#14161a;color:#e8e6e1;max-width:480px;margin:auto;padding:16px}
+  input,button{font:inherit;padding:10px;border:0;border-radius:8px}
+  input{width:68%;background:#23262d;color:inherit}
+  button{background:#7fd1b9;color:#10231d}
+  li{padding:10px 0;border-bottom:1px solid #2c3038;list-style:none}
+  ul{padding:0}
+</style>
+</head><body>
+<h2>Notes in real SQLite</h2>
+<input id="t" placeholder="write something">
+<button onclick="add()">Add</button>
+<ul id="list"></ul>
+
+<script>
+// ---- THE DB LAYER: your app only ever calls db(sql, params) ----
+const P = window.Capacitor && Capacitor.registerPlugin('CapacitorSQLite');
+const D = { database: 'app', readonly: false };
+
+async function open() {                       // safe to call on every page reload
+  if (!(await P.isConnection(D)).result)
+    await P.createConnection({ ...D, version: 1, encrypted: false, mode: 'no-encryption' });
+  if (!(await P.isDBOpen(D)).result) await P.open(D);
+}
+
+async function db(sql, p = []) {
+  if (/^\s*(select|pragma|with)/i.test(sql)) {            // reading
+    const r = await P.query({ ...D, statement: sql, values: p });
+    return { rows: r.values || [] };
+  }
+  if (!p.length) { await P.execute({ ...D, statements: sql }); return { rows: [] }; }
+  const r = await P.run({ ...D, statement: sql, values: p });   // writing with ? params
+  return { rows: [], lastId: r.changes && r.changes.lastId };
+}
+// -----------------------------------------------------------------
+
+const esc = s => s.replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+
+async function add() {
+  const text = t.value.trim();
+  if (!text) return;
+  await db('INSERT INTO notes(text) VALUES(?)', [text]);
+  t.value = '';
+  render();
+}
+async function del(id) {                                  // tap a note = delete it
+  await db('DELETE FROM notes WHERE id=?', [id]);
+  render();
+}
+async function render() {
+  const { rows } = await db('SELECT * FROM notes ORDER BY id DESC');
+  list.innerHTML = rows.map(r => `<li onclick="del(${r.id})">${esc(r.text)}</li>`).join('')
+                   || '<li>Empty. Add a note.</li>';
+}
+
+(async () => {
+  if (!P || !Capacitor.isNativePlatform()) {
+    list.innerHTML = '<li>Open me inside the Dev Shell app. Browsers cannot do SQLite.</li>';
+    return;
+  }
+  try {
+    await open();
+    await db('CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, text TEXT, at TEXT DEFAULT CURRENT_TIMESTAMP)');
+    render();
+  } catch (e) { list.innerHTML = '<li>DB error: ' + esc(String(e.message || e)) + '</li>'; }
+})();
+</script>
+</body></html>
